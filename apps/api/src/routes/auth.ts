@@ -3,7 +3,8 @@ import { z } from "zod";
 import { findUserById, upsertUser, updateLastLogin } from "../db/queries/users";
 import { createError } from "../middleware/error";
 import { authLimiter } from "../middleware/rate-limit";
-import { authenticate } from "../middleware/authenticate";
+import { authenticate, tokenRevocationKey, tokenTtlSeconds } from "../middleware/authenticate";
+import { redis } from "../lib/redis";
 import {
   createGooglePkceAuthorizationUrl,
   exchangeGoogleAuthorizationCode,
@@ -13,6 +14,7 @@ import { consumePendingReferralAttribution, ensureUserReferralCode } from "../se
 import {
   signAccessToken,
   signRefreshToken,
+  verifyAccessToken,
   verifyRefreshToken,
   markJtiUsed,
   registerRefreshJti,
@@ -149,8 +151,20 @@ router.post("/refresh", async (req, res) => {
   res.json({ token: newAccess, refreshToken: newRefresh });
 });
 
-/** POST /auth/logout — invalidates current refresh token */
+/** POST /auth/logout — invalidates current refresh token and revokes current access token */
 router.post("/logout", async (req, res) => {
+  const authHeader = req.headers.authorization;
+  if (authHeader?.startsWith("Bearer ")) {
+    const accessToken = authHeader.slice(7);
+    try {
+      const payload = verifyAccessToken(accessToken);
+      const ttl = tokenTtlSeconds(payload);
+      await redis.set(tokenRevocationKey(accessToken), "1", "EX", ttl).catch(() => null);
+    } catch {
+      /* already invalid or expired */
+    }
+  }
+
   const body = RefreshTokenSchema.safeParse(req.body);
   if (body.success) {
     try {
