@@ -1,5 +1,6 @@
 import { Queue, type JobsOptions } from "bullmq";
 import { redis } from "../lib/redis";
+import { logger } from "../lib/logger";
 import { getConfig } from "../db/queries/config";
 
 export const leagueJobOptions = {
@@ -33,13 +34,9 @@ export async function ensureLeagueRepeatableJobs(): Promise<void> {
   const finalizeCron = await getLeagueCronSchedule("league_cron_finalize", DEFAULT_FINALIZE_CRON);
   const startCron = await getLeagueCronSchedule("league_cron_start", DEFAULT_START_CRON);
 
-  // Remove existing repeatable jobs
-  const repeatableJobs = await leagueQueue.getRepeatableJobs();
-  for (const job of repeatableJobs) {
-    await leagueQueue.removeRepeatableByKey(job.key);
-  }
+  const existingJobs = await leagueQueue.getRepeatableJobs();
 
-  // Add updated repeatable jobs
+  // Add new repeatable jobs first so a mid-flight failure never leaves zero scheduled jobs
   await leagueQueue.add(
     "finalize-week",
     {},
@@ -57,4 +54,18 @@ export async function ensureLeagueRepeatableJobs(): Promise<void> {
       repeat: { pattern: startCron, tz: "UTC" },
     }
   );
+
+  // Remove stale repeatable jobs whose pattern or id no longer matches
+  for (const job of existingJobs) {
+    const matchesFinalize = job.id === "league:finalize-week" && job.pattern === finalizeCron;
+    const matchesStart = job.id === "league:start-week" && job.pattern === startCron;
+    if (!matchesFinalize && !matchesStart) {
+      await leagueQueue.removeRepeatableByKey(job.key);
+    }
+  }
+
+  const afterJobs = await leagueQueue.getRepeatableJobs();
+  if (afterJobs.length === 0) {
+    logger.warn("ensureLeagueRepeatableJobs completed with zero repeatable jobs present");
+  }
 }
