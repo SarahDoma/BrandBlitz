@@ -25,10 +25,12 @@ import { sessionTimeoutQueue } from "./session-timeout.queue";
  * dedicated DLQ worker then reconciles the database (marking the stranded row
  * `failed`) and writes an `audit_log` record so the failure is triageable.
  *
- * DLQ jobs are retained indefinitely (`removeOnComplete: false`). Redis is
- * configured with `volatile-lru`, which only evicts keys carrying a TTL —
- * DLQ keys never expire and therefore survive well beyond the 7-day
- * operational retention requirement.
+ * DLQ jobs use `removeOnComplete: false` and `removeOnFail: false` so BullMQ
+ * does not expire them. Note that if the shared Redis instance uses
+ * `maxmemory-policy allkeys-lru`, keys may still be evicted under memory
+ * pressure; durable `audit_log` and database row reconciliation remain the
+ * persistent source of truth unless BullMQ runs on a `noeviction` /
+ * `volatile-lru` Redis instance.
  */
 
 export const dlqJobOptions = {
