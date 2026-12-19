@@ -156,10 +156,10 @@ app.use(
 );
 app.use(express.urlencoded({ extended: true }));
 
-// ── Global rate limit ──────────────────────────────────────────────────────
-app.use(apiLimiter);
-
-// ── Health check (before auth middleware) ──────────────────────────────────
+// ── Health check (before auth middleware and the global rate limiter) ──────
+// #683: orchestrator liveness/readiness probes must never share the apiLimiter
+// bucket. A 429 during a legitimate traffic spike would make the orchestrator
+// kill a healthy pod, so /health is mounted before the limiter on purpose.
 app.use(
   "/health",
   (_req, res, next) => {
@@ -171,6 +171,9 @@ app.use(
   },
   healthRoutes
 );
+
+// ── Global rate limit ──────────────────────────────────────────────────────
+app.use(apiLimiter);
 
 // ── API Routes ─────────────────────────────────────────────────────────────
 registerRoutes(app);

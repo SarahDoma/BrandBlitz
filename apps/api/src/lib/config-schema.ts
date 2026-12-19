@@ -87,6 +87,10 @@ export const configSchema = z.object({
   // Session integrity — rotated independently of JWT_SECRET
   SESSION_INTEGRITY_KEY: z.string().min(32),
 
+  // Shared bearer token for GET /metrics scrapes (#682). Optional so local dev
+  // still boots; when unset the metrics route rejects every request.
+  METRICS_TOKEN: z.string().min(16).optional(),
+
   // Phone verification — HMAC salt for hashing phone numbers at rest
   PHONE_HASH_SALT: z.string().min(16).optional(),
 
