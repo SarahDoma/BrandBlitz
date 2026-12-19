@@ -6,6 +6,7 @@ import {
   Memo,
   BASE_FEE,
   Transaction,
+  Horizon,
 } from "@stellar/stellar-sdk";
 import {
   getHorizonServer,
@@ -149,7 +150,7 @@ export async function submitBatchPayout(
         });
 
         break;
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (options.sequenceStore && isBadSequenceError(err) && attempts < maxBadSeqRetries) {
           attempts += 1;
           await resetSequence({
@@ -164,7 +165,7 @@ export async function submitBatchPayout(
 
         // Fee-rate rejection: the built transaction never reached the ledger, so wrap it
         // directly in a fee bump instead of re-building it (which would need a new sequence).
-        let failure: any = err;
+        let failure: unknown = err;
         let recovered = false;
         while (
           options.feeBumpOnInsufficientFee &&
@@ -188,7 +189,7 @@ export async function submitBatchPayout(
             });
             recovered = true;
             break;
-          } catch (bumpErr: any) {
+          } catch (bumpErr: unknown) {
             failure = bumpErr;
           }
         }
@@ -198,7 +199,7 @@ export async function submitBatchPayout(
             txHash: "",
             recipients: batch,
             success: false,
-            error: failure?.message ?? "Unknown error",
+            error: (failure as HorizonSubmitError)?.message ?? "Unknown error",
           });
         }
         break;
@@ -221,18 +222,29 @@ function buildPayoutMemo(challengeId: string, batchIndex: number): string {
   return `bb-${challengeTag}-${batchIndex}`;
 }
 
-function isBadSequenceError(err: unknown): boolean {
-  const txCode =
-    (err as any)?.response?.data?.extras?.result_codes?.transaction ??
-    (err as any)?.data?.extras?.result_codes?.transaction;
+/** Shape of the Horizon submission error objects these helpers inspect. */
+interface HorizonSubmitError {
+  response?: { data?: { extras?: { result_codes?: { transaction?: string } } } };
+  data?: { extras?: { result_codes?: { transaction?: string } } };
+  code?: string;
+  name?: string;
+  message?: string;
+}
 
-  return txCode === "tx_bad_seq" || String((err as any)?.message ?? "").includes("tx_bad_seq");
+function isBadSequenceError(err: unknown): boolean {
+  const e = err as HorizonSubmitError;
+  const txCode =
+    e?.response?.data?.extras?.result_codes?.transaction ??
+    e?.data?.extras?.result_codes?.transaction;
+
+  return txCode === "tx_bad_seq" || String(e?.message ?? "").includes("tx_bad_seq");
 }
 
 export function isRetriableStellarError(err: unknown): boolean {
-  const code = (err as any)?.code;
-  const name = (err as any)?.name;
-  const message = String((err as any)?.message ?? "").toLowerCase();
+  const e = err as HorizonSubmitError;
+  const code = e?.code;
+  const name = e?.name;
+  const message = String(e?.message ?? "").toLowerCase();
 
   return (
     code === "ECONNABORTED" ||
@@ -249,13 +261,13 @@ export function isRetriableStellarError(err: unknown): boolean {
  * These errors indicate the transaction could potentially be recovered with a fee bump.
  */
 export function isInsufficientFeeError(err: unknown): boolean {
+  const e = err as HorizonSubmitError;
   const txCode =
-    (err as any)?.response?.data?.extras?.result_codes?.transaction ??
-    (err as any)?.data?.extras?.result_codes?.transaction;
+    e?.response?.data?.extras?.result_codes?.transaction ??
+    e?.data?.extras?.result_codes?.transaction;
 
   return (
-    txCode === "tx_insufficient_fee" ||
-    String((err as any)?.message ?? "").includes("tx_insufficient_fee")
+    txCode === "tx_insufficient_fee" || String(e?.message ?? "").includes("tx_insufficient_fee")
   );
 }
 
@@ -312,7 +324,7 @@ export async function feeBumpTransaction(
   const hotKeypair = Keypair.fromSecret(hotWalletSecret);
 
   // Retrieve the original transaction from Stellar
-  let originalTx: any;
+  let originalTx: Horizon.ServerApi.TransactionRecord | undefined;
   try {
     originalTx = await withRetry(() => horizon.transactionDetail(originalTxHash), {
       maxAttempts: 3,

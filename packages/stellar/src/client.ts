@@ -44,20 +44,30 @@ function calculateBackoffDelay(attempt: number, baseDelayMs: number, maxDelayMs:
   return Math.min(maxDelayMs, jitteredDelay);
 }
 
+/** Shape of the HTTP/network error objects Horizon/Soroban RPC calls throw. */
+interface RetryableError {
+  response?: { status?: number };
+  status?: number;
+  code?: string;
+  message?: string;
+  retryExhausted?: boolean;
+}
+
 /**
  * Check if an error is retryable based on HTTP status code or error type.
  */
 function isRetryableError(err: unknown, retryableStatusCodes: number[]): boolean {
-  const statusCode = (err as any)?.response?.status ?? (err as any)?.status;
+  const e = err as RetryableError;
+  const statusCode = e?.response?.status ?? e?.status;
   if (statusCode && retryableStatusCodes.includes(statusCode)) {
     return true;
   }
 
-  if ((err as any)?.code === "ETIMEDOUT") {
+  if (e?.code === "ETIMEDOUT") {
     return true;
   }
 
-  const message = String((err as any)?.message ?? "").toLowerCase();
+  const message = String(e?.message ?? "").toLowerCase();
   return (
     message.includes("econnrefused") ||
     message.includes("econnreset") ||
@@ -83,7 +93,7 @@ function isRetryableError(err: unknown, retryableStatusCodes: number[]): boolean
 export async function withRetry<T>(fn: () => Promise<T>, options: RetryOptions = {}): Promise<T> {
   const config = { ...DEFAULT_RETRY_OPTIONS, ...options };
 
-  let lastError: any;
+  let lastError: unknown;
 
   for (let attempt = 0; attempt < config.maxAttempts; attempt++) {
     try {
@@ -103,12 +113,13 @@ export async function withRetry<T>(fn: () => Promise<T>, options: RetryOptions =
 
       const delayMs = calculateBackoffDelay(attempt, config.baseDelayMs, config.maxDelayMs);
 
-      const statusCode = (err as any)?.response?.status ?? (err as any)?.status;
+      const e = err as RetryableError;
+      const statusCode = e?.response?.status ?? e?.status;
       warn(
         `[Stellar RPC Retry] Attempt ${attempt + 1}/${config.maxAttempts} failed, retrying in ${delayMs}ms`,
         {
           statusCode,
-          errorMessage: (err as any)?.message ?? String(err),
+          errorMessage: e?.message ?? String(err),
           delayMs,
         }
       );
@@ -118,7 +129,7 @@ export async function withRetry<T>(fn: () => Promise<T>, options: RetryOptions =
   }
 
   // All retries exhausted
-  const error = lastError as any;
+  const error = lastError as RetryableError;
   error.retryExhausted = true;
   warn(`[Stellar RPC Retry] Exhausted all ${config.maxAttempts} retry attempts`, {
     statusCode: error?.response?.status ?? error?.status,

@@ -99,8 +99,8 @@ export async function accountHasUsdcTrustline(
     return account.balances.some(
       (b) =>
         b.asset_type === "credit_alphanum4" &&
-        (b as any).asset_code === "USDC" &&
-        (b as any).asset_issuer === usdc.getIssuer()
+        b.asset_code === "USDC" &&
+        b.asset_issuer === usdc.getIssuer()
     );
   } catch {
     return false;
@@ -118,9 +118,9 @@ export async function getAccountUsdcBalance(
   const balance = account.balances.find(
     (item) =>
       item.asset_type === "credit_alphanum4" &&
-      (item as any).asset_code === "USDC" &&
-      (item as any).asset_issuer === usdc.getIssuer()
-  ) as { balance?: string } | undefined;
+      item.asset_code === "USDC" &&
+      item.asset_issuer === usdc.getIssuer()
+  );
 
   if (!balance?.balance) return 0n;
   const [whole, fraction = ""] = balance.balance.split(".");
