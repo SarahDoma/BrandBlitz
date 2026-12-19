@@ -41,7 +41,7 @@ const GoogleCallbackSchema = z
   });
 const RefreshTokenSchema = z.object({ refreshToken: z.string().min(1) });
 
-function serializeUser(user: {
+export function serializeUser(user: {
   id: string;
   email: string;
   display_name?: string | null;
@@ -56,8 +56,8 @@ function serializeUser(user: {
     displayName: user.display_name ?? null,
     username: user.username ?? null,
     avatarUrl: user.avatar_url ?? null,
-    role: (user as any).role ?? "player",
-    status: (user as any).status ?? "active",
+    role: user.role ?? "player",
+    status: user.status ?? "active",
   };
 }
 

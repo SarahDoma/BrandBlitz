@@ -2,7 +2,7 @@ import express from "express";
 import jwt from "jsonwebtoken";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import authRouter from "./auth";
+import authRouter, { serializeUser } from "./auth";
 import { createError, errorHandler } from "../middleware/error";
 import type { User } from "../db/queries/users";
 
@@ -361,5 +361,30 @@ describe("auth routes", () => {
       error: "Invalid refresh token",
       code: "INVALID_REFRESH_TOKEN",
     });
+  });
+});
+
+describe("serializeUser", () => {
+  it("defaults role to 'player' and status to 'active' when absent", () => {
+    const result = serializeUser({ id: "u-1", email: "a@example.com" });
+    expect(result.role).toBe("player");
+    expect(result.status).toBe("active");
+  });
+
+  it("defaults role and status when they are null", () => {
+    const result = serializeUser({ id: "u-1", email: "a@example.com", role: null, status: null });
+    expect(result.role).toBe("player");
+    expect(result.status).toBe("active");
+  });
+
+  it("passes through role and status when present", () => {
+    const result = serializeUser({
+      id: "u-1",
+      email: "a@example.com",
+      role: "admin",
+      status: "suspended",
+    });
+    expect(result.role).toBe("admin");
+    expect(result.status).toBe("suspended");
   });
 });

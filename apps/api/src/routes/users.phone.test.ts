@@ -12,6 +12,8 @@ const {
   redisState,
   redisMock,
 } = vi.hoisted(() => {
+  // config is snapshotted at import time, so the salt must exist before imports.
+  process.env.PHONE_HASH_SALT ??= "integration-test-phone-salt";
   const redisState = new Map<string, string>();
   return {
     sendVerificationCodeMock: vi.fn(),
@@ -28,6 +30,7 @@ const {
         return next;
       }),
       expire: vi.fn(async () => 1),
+      ttl: vi.fn(async () => -1),
       get: vi.fn(async (key: string) => redisState.get(key) ?? null),
       set: vi.fn(async (key: string, value: string) => {
         redisState.set(key, value);
@@ -59,6 +62,8 @@ vi.mock("../middleware/authenticate", () => ({
     req.user = { sub: "user-1", email: "player@example.com", iat: 0, exp: 0 };
     next();
   },
+  authenticateOptional: (_req: any, _res: any, next: any) => next(),
+  optionalAuth: (_req: any, _res: any, next: any) => next(),
 }));
 
 vi.mock("../db/queries/users", () => ({
@@ -82,7 +87,7 @@ vi.mock("../services/phone", async () => {
 });
 
 import { errorHandler } from "../middleware/error";
-import { hashPhoneNumber } from "../services/phone";
+import { hashPhoneNumber, OTP_MAX_ATTEMPTS } from "../services/phone";
 import usersRouter from "./users";
 
 async function startServer(): Promise<{ server: Server; baseUrl: string }> {
@@ -164,5 +169,27 @@ describe("users phone verification flow", () => {
       "EX",
       86400 * 365
     );
+  });
+
+  it("returns 429 with retryAfter in the body and Retry-After header on OTP lockout", async () => {
+    const { server, baseUrl } = await startServer();
+    currentServer = server;
+
+    // Seed the attempts counter at the lockout threshold with 1234s remaining.
+    redisState.set(`otp_attempts:+15551234567`, String(OTP_MAX_ATTEMPTS));
+    redisMock.ttl.mockResolvedValueOnce(1234);
+
+    const response = await fetch(`${baseUrl}/users/me/phone/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ phone: "+15551234567", code: "123456" }),
+    });
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("1234");
+    const body = (await response.json()) as { code?: string; retryAfter?: number };
+    expect(body.code).toBe("OTP_RATE_LIMITED");
+    expect(body.retryAfter).toBe(1234);
+    expect(checkVerificationCodeMock).not.toHaveBeenCalled();
   });
 });

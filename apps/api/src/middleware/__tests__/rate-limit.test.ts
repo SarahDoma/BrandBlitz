@@ -9,7 +9,10 @@ import {
   normalizeClientIp,
   uploadLimiter,
   phoneRateLimit,
+  makeRedisStore,
+  type RateLimitRedisClient,
 } from "../rate-limit";
+import { logger } from "../../lib/logger";
 
 // ─── Mock heavy dependencies so the module can be imported in tests ───────────
 
@@ -372,5 +375,46 @@ describe("normalizeClientIp", () => {
 
   it("strips zone identifiers from IPv6", () => {
     expect(normalizeClientIp("fe80::1%eth0")).toBe("fe80:0:0:0::/64");
+  });
+});
+
+describe("makeRedisStore", () => {
+  function mockClient(impl: (...args: unknown[]) => Promise<unknown>) {
+    const call = vi.fn(impl);
+    return { client: { call } as unknown as RateLimitRedisClient, call };
+  }
+
+  it("forwards rate-limit-redis commands to the ioredis client's call()", async () => {
+    const { client, call } = mockClient(async (cmd) => (cmd === "SCRIPT" ? "sha-123" : [1, 1000]));
+    const store = makeRedisStore(client);
+    store.init({ windowMs: 60_000 } as any);
+
+    // The constructor loads the increment/get Lua scripts via SCRIPT LOAD.
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith("SCRIPT", "LOAD", expect.any(String)));
+
+    const result = await store.increment("k1");
+    expect(result.totalHits).toBe(1);
+    expect(call).toHaveBeenCalledWith(
+      "EVALSHA",
+      "sha-123",
+      "1",
+      expect.stringContaining("k1"),
+      expect.any(String),
+      expect.any(String)
+    );
+  });
+
+  it("logs and rethrows when the client call() rejects", async () => {
+    const { client } = mockClient(async (cmd) => {
+      if (cmd === "SCRIPT") return "sha-123";
+      throw new Error("redis down");
+    });
+    const store = makeRedisStore(client);
+    store.init({ windowMs: 60_000 } as any);
+
+    await expect(store.decrement("k2")).rejects.toThrow("redis down");
+    expect(logger.warn).toHaveBeenCalledWith("Rate-limit: Redis store error; failing open", {
+      error: "redis down",
+    });
   });
 });
