@@ -11,6 +11,7 @@ import {
   Operation,
   Memo,
   BASE_FEE,
+  Horizon,
 } from "@stellar/stellar-sdk";
 import { getChallengeById, updateChallengeStatus } from "../db/queries/challenges";
 import { createRefund, findRefundByChallengeId } from "../db/queries/refunds";
@@ -82,8 +83,10 @@ export async function refundChallenge(data: {
 async function getDepositSender(txHash: string, network: NetworkName): Promise<string | null> {
   const horizon = getHorizonServer(network);
   const operations = await horizon.operations().forTransaction(txHash).call();
-  const payment = operations.records.find((op: any) => op.type === "payment");
-  return (payment as any)?.from ?? (payment as any)?.source_account ?? null;
+  const payment = operations.records.find(
+    (op): op is Horizon.ServerApi.PaymentOperationRecord => op.type === "payment"
+  );
+  return payment?.from ?? payment?.source_account ?? null;
 }
 
 async function submitRefundPayment(data: {
