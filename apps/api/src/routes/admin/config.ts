@@ -46,6 +46,13 @@ const KnownConfigSchema = z.discriminatedUnion("key", [
       limit: z.number().int().min(1),
     }),
   }),
+  z.object({
+    key: z.literal("session_start_lockout"),
+    value: z.object({
+      threshold: z.number().int().min(1),
+      window_seconds: z.number().int().min(1),
+    }),
+  }),
 ]);
 
 // .strict() rejects any extra keys in the PATCH body (e.g. {value: ..., injected: ...}).
