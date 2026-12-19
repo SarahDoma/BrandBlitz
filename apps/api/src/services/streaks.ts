@@ -78,7 +78,7 @@ export async function updateStreak(userId: string, now = new Date()): Promise<St
     repairAvailable: newStreak >= 3,
   });
 
-  if (STREAK_MILESTONES.includes(newStreak as any)) {
+  if ((STREAK_MILESTONES as readonly number[]).includes(newStreak)) {
     metrics.inc("streaks.milestones_reached_total", { milestone: String(newStreak) });
   }
 
@@ -178,7 +178,8 @@ function formatStreak(streak: StreakState, now: Date): StreakResponse {
     nextMilestone,
     progress: Math.min(1, normalizedStreak / Math.max(1, nextMilestone)),
     milestoneJustHit:
-      STREAK_MILESTONES.includes(normalizedStreak as any) && lastPlayDay === toUtcDay(now),
+      (STREAK_MILESTONES as readonly number[]).includes(normalizedStreak) &&
+      lastPlayDay === toUtcDay(now),
   };
 }
 

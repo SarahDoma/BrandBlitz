@@ -258,9 +258,7 @@ describe("streaks service", () => {
     const result = await updateStreak("user-1", new Date("2026-05-30T10:00:00Z"));
 
     expect(result.streak).toBe(1);
-    expect(mocks.setUserStreak).toHaveBeenCalledWith(
-      expect.objectContaining({ streak: 1 })
-    );
+    expect(mocks.setUserStreak).toHaveBeenCalledWith(expect.objectContaining({ streak: 1 }));
   });
 
   // ── streak_frozen reflects real state (#743) ─────────────────────────────
@@ -331,5 +329,65 @@ describe("streaks service", () => {
     // longest_streak must reflect the historical maximum, not the current value.
     expect(result.longest_streak).toBe(20);
     expect(result.current_streak).toBe(3);
+  });
+
+  describe("milestone detection (STREAK_MILESTONES widening)", () => {
+    const today = new Date("2026-05-30T10:00:00Z");
+
+    function mockConsecutiveDay(newStreak: number) {
+      mocks.getUserStreak.mockResolvedValue({
+        id: "user-1",
+        streak: newStreak - 1,
+        last_play_day: "2026-05-29",
+        streak_repairs_this_month: 0,
+        streak_repair_available: false,
+      });
+      mocks.setUserStreak.mockResolvedValue({
+        id: "user-1",
+        streak: newStreak,
+        last_play_day: "2026-05-30",
+        streak_repairs_this_month: 0,
+        streak_repair_available: true,
+      });
+    }
+
+    function mockStoredStreak(streak: number) {
+      mocks.getUserStreak.mockResolvedValue({
+        id: "user-1",
+        streak,
+        last_play_day: "2026-05-30",
+        streak_repairs_this_month: 0,
+        streak_repair_available: false,
+      });
+    }
+
+    it.each([3, 7, 14, 30])("updateStreak emits the milestone metric for %i", async (n) => {
+      mockConsecutiveDay(n);
+      await updateStreak("user-1", today);
+      expect(mocks.metricsInc).toHaveBeenCalledWith("streaks.milestones_reached_total", {
+        milestone: String(n),
+      });
+    });
+
+    it.each([2, 5, 8, 31])("updateStreak does not emit a milestone metric for %i", async (n) => {
+      mockConsecutiveDay(n);
+      await updateStreak("user-1", today);
+      expect(mocks.metricsInc).not.toHaveBeenCalledWith(
+        "streaks.milestones_reached_total",
+        expect.anything()
+      );
+    });
+
+    it.each([3, 7, 14, 30])("formatStreak reports milestoneJustHit for %i", async (n) => {
+      mockStoredStreak(n);
+      const result = await getStreak("user-1", today);
+      expect(result.milestoneJustHit).toBe(true);
+    });
+
+    it.each([2, 5, 8, 31])("formatStreak reports milestoneJustHit=false for %i", async (n) => {
+      mockStoredStreak(n);
+      const result = await getStreak("user-1", today);
+      expect(result.milestoneJustHit).toBe(false);
+    });
   });
 });

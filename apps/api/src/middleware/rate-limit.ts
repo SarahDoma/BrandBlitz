@@ -17,7 +17,8 @@
 
 import type { Request, Response } from "express";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
-import { RedisStore } from "rate-limit-redis";
+import { RedisStore, type RedisReply } from "rate-limit-redis";
+import type { Redis } from "ioredis";
 import { redis } from "../lib/redis";
 import { logger } from "../lib/logger";
 import { config } from "../lib/config";
@@ -57,16 +58,20 @@ function ipKey(req: Request): string {
 
 // ── Redis store ───────────────────────────────────────────────────────────────
 
-function makeRedisStore() {
+/**
+ * The subset of the ioredis client the rate-limit store needs. ioredis 5
+ * exposes the generic `call(command, ...args)` method, which is exactly the
+ * `(...args: string[]) => Promise<reply>` shape rate-limit-redis expects.
+ * (ioredis's own `sendCommand` takes a `Command` object, not string args, so
+ * it is not a usable fallback.)
+ */
+export type RateLimitRedisClient = Pick<Redis, "call">;
+
+export function makeRedisStore(client: RateLimitRedisClient = redis) {
   return new RedisStore({
-    sendCommand: async (...args: string[]) => {
-      const command =
-        typeof (redis as any).call === "function"
-          ? (redis as any).call
-          : (redis as any).sendCommand;
-      if (!command) throw new TypeError("Redis client does not support call/sendCommand");
+    sendCommand: async (command: string, ...args: string[]) => {
       try {
-        return await command.apply(redis, args);
+        return (await client.call(command, ...args)) as RedisReply;
       } catch (err) {
         logger.warn("Rate-limit: Redis store error; failing open", {
           error: (err as Error).message,
