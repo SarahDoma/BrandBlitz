@@ -1,7 +1,7 @@
 import { createHmac } from "crypto";
 import bcrypt from "bcryptjs";
 import twilio from "twilio";
-import { createError } from "../middleware/error";
+import { createError, type ApiError } from "../middleware/error";
 import { config } from "../lib/config";
 import { redis } from "../lib/redis";
 import { query } from "../db/index";
@@ -106,8 +106,8 @@ export async function verifyOtpWithBruteForceProtection(
   if (current >= OTP_MAX_ATTEMPTS) {
     const ttl = await redis.ttl(attemptsKey);
     const retryAfter = ttl > 0 ? ttl : OTP_WINDOW_SECONDS;
-    const err = createError("Too many verification attempts", 429, "OTP_RATE_LIMITED");
-    (err as any).retryAfter = retryAfter;
+    const err = createError("Too many verification attempts", 429, "OTP_RATE_LIMITED") as ApiError;
+    err.retryAfter = retryAfter;
     throw err;
   }
 

@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import { z } from "zod";
 import { getActiveChallenges } from "../db/queries/challenges";
 import {
@@ -62,7 +62,7 @@ function parseLeaderboardSort(query: unknown): LeaderboardSort {
   return parsed.data;
 }
 
-function writeSse(res: any, payload: unknown) {
+function writeSse(res: Response, payload: unknown) {
   res.write(`data: ${JSON.stringify(payload)}\n\n`);
 }
 

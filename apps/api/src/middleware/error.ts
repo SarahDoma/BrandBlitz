@@ -9,6 +9,8 @@ import { query } from "../db/index";
 export interface ApiError extends Error {
   statusCode?: number;
   code?: string;
+  retryAfter?: number;
+  remainingMs?: number;
 }
 
 /**
@@ -97,11 +99,11 @@ export function errorHandler(
   // retryAfter). Surface them so callers can act on the value instead of
   // just the error code.
   if (!(isProduction && isServerError)) {
-    const remainingMs = (err as any).remainingMs;
+    const remainingMs = (err as ApiError).remainingMs;
     if (typeof remainingMs === "number") {
       payload.remainingMs = remainingMs;
     }
-    const retryAfter = (err as any).retryAfter;
+    const retryAfter = (err as ApiError).retryAfter;
     if (typeof retryAfter === "number") {
       payload.retryAfter = retryAfter;
     }
