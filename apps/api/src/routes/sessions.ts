@@ -332,6 +332,12 @@ router.post("/:challengeId/answer/:round", authenticate, validateReactionTime, a
     throw createError("Round already answered", 400);
   }
 
+  const previousAnswered =
+    round === 2 ? session.round_1_answer != null : session.round_2_answer != null;
+  if (round > 1 && !previousAnswered) {
+    throw createError(`Round ${round - 1} must be answered first`, 400, "ROUND_OUT_OF_ORDER");
+  }
+
   const score = calculateRoundScore({
     selectedOption: body.selectedOption,
     correctOption: question.correct_option,

@@ -6,7 +6,10 @@ const SECRET = "test_secret_test_secret_test_secret_123";
 
 const mocks = vi.hoisted(() => ({
   redisGet: vi.fn(),
+  loggerWarn: vi.fn(),
 }));
+
+vi.mock("../lib/logger", () => ({ logger: { warn: mocks.loggerWarn } }));
 
 vi.mock("../lib/config", () => ({
   config: {
@@ -58,6 +61,25 @@ describe("authenticate middleware", () => {
     expect(req.user.sub).toBe("user1");
     expect(mocks.redisGet).toHaveBeenCalledWith(tokenRevocationKey(token));
     expect(next).toHaveBeenCalled();
+  });
+
+  it("does not embed the raw token in the revocation key", () => {
+    const token = signToken({ sub: "user1" }, { expiresIn: "1h" });
+    const key = tokenRevocationKey(token);
+    expect(key).not.toContain(token);
+    expect(key).toMatch(/^auth:revoked:[0-9a-f]{64}$/);
+  });
+
+  it("fails open and logs a warning when Redis is unavailable", async () => {
+    const token = signToken({ sub: "user1", email: "user@example.com" }, { expiresIn: "1h" });
+    const req = mockReq(token);
+    mocks.redisGet.mockRejectedValue(new Error("redis down"));
+
+    await authenticate(req as any, mockRes(), next);
+
+    expect(req.user.sub).toBe("user1");
+    expect(next).toHaveBeenCalled();
+    expect(mocks.loggerWarn).toHaveBeenCalled();
   });
 
   it("rejects a missing token", async () => {

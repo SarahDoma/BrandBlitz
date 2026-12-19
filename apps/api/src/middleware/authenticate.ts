@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import type { Request, Response, NextFunction } from "express";
 import { config } from "../lib/config";
 import { redis } from "../lib/redis";
 import { extractApiKey, authenticateApiKey } from "./api-key-auth";
 import { verifyAccessToken } from "../lib/tokens";
+import { logger } from "../lib/logger";
 
 export interface AuthPayload {
   sub: string; // user ID
@@ -18,8 +20,22 @@ export interface AuthPayload {
   apiKeyId?: string;
 }
 
+// Hash the JWT so the raw bearer token (which carries user id, email and role)
+// never appears in Redis keys, MONITOR output, slowlogs or RDB dumps.
 export function tokenRevocationKey(token: string): string {
-  return `auth:revoked:${token}`;
+  return `auth:revoked:${createHash("sha256").update(token).digest("hex")}`;
+}
+
+// Fails open on Redis errors (same policy as anti-cheat.ts) so an outage does not lock out valid tokens.
+async function isTokenRevoked(token: string): Promise<boolean> {
+  try {
+    return Boolean(await redis.get(tokenRevocationKey(token)));
+  } catch (err) {
+    logger.warn("Redis unavailable during token revocation check; failing open", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return false;
+  }
 }
 
 export function tokenTtlSeconds(payload: { exp: number }): number {
@@ -61,8 +77,7 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
       return;
     }
 
-    const revoked = await redis.get(tokenRevocationKey(token));
-    if (revoked) {
+    if (await isTokenRevoked(token)) {
       res.status(401).json({ error: "Invalid or expired token" });
       return;
     }
