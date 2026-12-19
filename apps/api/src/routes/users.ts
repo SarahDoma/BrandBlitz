@@ -27,7 +27,7 @@ import {
 } from "../services/phone";
 import { authenticate, optionalAuth } from "../middleware/authenticate";
 import { requireActiveUser } from "../middleware/require-active-user";
-import { createError } from "../middleware/error";
+import { createError, type ApiError } from "../middleware/error";
 import { redis } from "../lib/redis";
 import { apiLimiter, phoneRateLimit, reportLimiter } from "../middleware/rate-limit";
 import { getBadgesForUser } from "../services/badges";
@@ -1003,9 +1003,13 @@ router.post("/me/phone/verify", authenticate, async (req, res) => {
   // 400 on wrong code, and nothing on success.
   try {
     await verifyOtpWithBruteForceProtection(normalizedPhone, code);
-  } catch (err: any) {
-    if (err.statusCode === 429 && err.retryAfter != null) {
-      res.set("Retry-After", String(err.retryAfter));
+  } catch (err: unknown) {
+    if (
+      err instanceof Error &&
+      (err as ApiError).statusCode === 429 &&
+      (err as ApiError).retryAfter != null
+    ) {
+      res.set("Retry-After", String((err as ApiError).retryAfter));
     }
     throw err;
   }

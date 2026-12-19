@@ -12,6 +12,7 @@ var mockUpdateUserWallet = vi.fn();
 var mockMarkPhoneVerified = vi.fn();
 var mockSendVerificationCode = vi.fn();
 var mockCheckVerificationCode = vi.fn();
+var mockVerifyOtpWithBruteForceProtection = vi.fn();
 var mockRedisIncr = vi.fn();
 var mockRedisExpire = vi.fn();
 var mockRedisGet = vi.fn();
@@ -69,6 +70,8 @@ vi.mock("../db/queries/users", () => ({
 vi.mock("../services/phone", () => ({
   sendVerificationCode: mockSendVerificationCode,
   checkVerificationCode: mockCheckVerificationCode,
+  verifyOtpWithBruteForceProtection: (...args: unknown[]) =>
+    mockVerifyOtpWithBruteForceProtection(...args),
   normalizePhoneNumber: (value: string) => value,
   hashPhoneNumber: (value: string) => crypto.createHash("sha256").update(value).digest("hex"),
 }));
@@ -180,6 +183,7 @@ beforeEach(() => {
   mockMarkPhoneVerified.mockReset();
   mockSendVerificationCode.mockReset();
   mockCheckVerificationCode.mockReset();
+  mockVerifyOtpWithBruteForceProtection.mockReset();
   mockRedisIncr.mockReset();
   mockRedisExpire.mockReset();
   mockRedisGet.mockReset();
@@ -406,8 +410,7 @@ describe("users routes integration", () => {
   });
 
   it("POST /users/me/phone/verify approves correct code and marks phone verified", async () => {
-    mockRedisGet.mockResolvedValue(null);
-    mockCheckVerificationCode.mockResolvedValue(true);
+    mockVerifyOtpWithBruteForceProtection.mockResolvedValue(undefined);
 
     const response = await request(app)
       .post("/users/me/phone/verify")
@@ -418,13 +421,14 @@ describe("users routes integration", () => {
     expect(response.body).toEqual({ success: true });
     expect(mockMarkPhoneVerified).toHaveBeenCalledWith(userId, phoneHash);
     expect(mockRedisSet).toHaveBeenCalledWith(`phone:hash:${phoneHash}`, userId, "EX", 86400 * 365);
-    expect(mockRedisDel).toHaveBeenCalledWith(`phone:verify:${phoneHash}`);
   });
 
   it("POST /users/me/phone/verify rejects invalid code and bumps attempt counter", async () => {
-    mockRedisGet.mockResolvedValue(null);
-    mockCheckVerificationCode.mockResolvedValue(false);
-    mockRedisIncr.mockResolvedValue(1);
+    const err = Object.assign(new Error("Invalid verification code"), {
+      statusCode: 400,
+      code: "INVALID_OTP",
+    });
+    mockVerifyOtpWithBruteForceProtection.mockRejectedValue(err);
 
     const response = await request(app)
       .post("/users/me/phone/verify")
@@ -433,7 +437,24 @@ describe("users routes integration", () => {
 
     expect(response.status).toBe(400);
     expect(response.body.error).toBe("Invalid verification code");
-    expect(mockRedisIncr).toHaveBeenCalledWith(`phone:verify:${phoneHash}`);
+    expect(mockMarkPhoneVerified).not.toHaveBeenCalled();
+  });
+
+  it("POST /users/me/phone/verify sets Retry-After header and returns 429 on lockout", async () => {
+    const err = Object.assign(new Error("Too many verification attempts"), {
+      statusCode: 429,
+      code: "OTP_RATE_LIMITED",
+      retryAfter: 42,
+    });
+    mockVerifyOtpWithBruteForceProtection.mockRejectedValue(err);
+
+    const response = await request(app)
+      .post("/users/me/phone/verify")
+      .set("Authorization", `Bearer ${authToken()}`)
+      .send({ phone, code: "123456" });
+
+    expect(response.status).toBe(429);
+    expect(response.headers["retry-after"]).toBe("42");
     expect(mockMarkPhoneVerified).not.toHaveBeenCalled();
   });
 

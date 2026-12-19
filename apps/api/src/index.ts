@@ -181,20 +181,30 @@ app.use(errorHandler);
 export { app };
 
 // ── Start ──────────────────────────────────────────────────────────────────
-async function start(): Promise<void> {
+export async function start(): Promise<void> {
   await connectDb();
   await connectRedis();
 
   // ── Admin bootstrap ──────────────────────────────────────────────────────
   if (config.ADMIN_BOOTSTRAP_EMAIL) {
-    const result = await query(
+    const result = await query<{ id: string; email: string }>(
       "UPDATE users SET role = 'admin', updated_at = NOW() WHERE email = $1 AND deleted_at IS NULL AND role != 'admin' RETURNING id, email",
       [config.ADMIN_BOOTSTRAP_EMAIL]
     );
     if (result.rows.length > 0) {
-      logger.info(`Admin role granted to bootstrap email: ${result.rows[0].email}`);
+      const { id, email } = result.rows[0];
+
+      await query(
+        `INSERT INTO audit_log (actor_id, action, entity, entity_key, after)
+         VALUES (NULL, 'admin_bootstrap_grant', 'user', $1, $2)`,
+        [id, JSON.stringify({ email, grantedAt: new Date().toISOString() })]
+      );
+
+      logger.info("Admin bootstrap: role granted", { userId: id, email });
     } else {
-      logger.info(`Admin bootstrap: ${config.ADMIN_BOOTSTRAP_EMAIL} already admin or not found`);
+      logger.info("Admin bootstrap: user already admin or not found", {
+        email: config.ADMIN_BOOTSTRAP_EMAIL,
+      });
     }
   }
 

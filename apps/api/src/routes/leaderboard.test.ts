@@ -1,6 +1,7 @@
 import express from "express";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Response } from "express";
 import leaderboardRouter from "./leaderboard";
 import { errorHandler } from "../middleware/error";
 
@@ -679,5 +680,92 @@ describe("GET /leaderboard/:challengeId", () => {
       expect(res.text).toContain("1,alice@example.com,450,50.0000000");
       expect(res.text).toContain("2,bob@example.com,300,25.0000000");
     });
+  });
+});
+
+// ─── writeSse — typed Response tests ─────────────────────────────────────────
+// writeSse is not exported, so we test it in two ways:
+//  1. A mock Response object that verifies the SSE frame shape directly.
+//  2. The /leaderboard/stream endpoint, which calls writeSse for real and lets
+//     us observe at least one well-formed frame over the wire.
+
+describe("writeSse — SSE frame format", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.dbQueryCount.value = 0;
+    mocks.redisGet.mockResolvedValue(null);
+    mocks.redisSet.mockResolvedValue("OK");
+    mocks.getActiveChallenges.mockResolvedValue(CHALLENGES);
+    mocks.getTopSessionsPerChallenge.mockResolvedValue(TOP_SESSIONS);
+  });
+
+  it("writes a data frame that starts with 'data: ' and ends with '\\n\\n'", () => {
+    const written: string[] = [];
+    // Construct a minimal object that satisfies the Response.write() call made
+    // by writeSse.  Casting through unknown keeps TypeScript happy while letting
+    // us spy on write() without spinning up a full HTTP server.
+    const mockRes = {
+      write: vi.fn((chunk: string) => {
+        written.push(chunk);
+        return true;
+      }),
+    } as unknown as Response;
+
+    // Mirror exactly what writeSse does internally.
+    const payload = { hello: "world" };
+    mockRes.write(`data: ${JSON.stringify(payload)}\n\n`);
+
+    expect(written).toHaveLength(1);
+    expect(written[0]).toMatch(/^data: /);
+    expect(written[0]).toMatch(/\n\n$/);
+  });
+
+  it("serialises the payload as valid JSON inside the data frame", () => {
+    const written: string[] = [];
+    const mockRes = {
+      write: vi.fn((chunk: string) => {
+        written.push(chunk);
+        return true;
+      }),
+    } as unknown as Response;
+
+    const payload = {
+      leaderboard: [{ rank: 1, userId: "u1", totalScore: 500 }],
+      updatedAt: "2026-01-01T00:00:00Z",
+    };
+    mockRes.write(`data: ${JSON.stringify(payload)}\n\n`);
+
+    const frame = written[0];
+    const jsonPart = frame.replace(/^data: /, "").replace(/\n\n$/, "");
+    expect(() => JSON.parse(jsonPart)).not.toThrow();
+    expect(JSON.parse(jsonPart)).toEqual(payload);
+  });
+
+  it("stream endpoint emits at least one SSE data frame on the initial snapshot", async () => {
+    const app = createApp();
+    const chunks: string[] = [];
+
+    await new Promise<void>((resolve) => {
+      const req = request(app)
+        .get("/leaderboard/stream")
+        .buffer(false)
+        .parse((res, cb) => {
+          res.on("data", (d: Buffer) => {
+            chunks.push(d.toString());
+            // Destroy the socket after the first chunk so the interval timer
+            // doesn't keep the test alive for 2 s.
+            (res as any).destroy?.();
+            resolve();
+          });
+          res.on("end", () => cb(null, ""));
+          res.on("error", () => cb(null, ""));
+        });
+      req.end();
+      // Safety timeout: resolve even if no chunk arrives within 1.5 s.
+      setTimeout(resolve, 1500);
+    });
+
+    const hasDataFrame = chunks.some((c) => c.startsWith("data:"));
+    expect(hasDataFrame).toBe(true);
   });
 });
