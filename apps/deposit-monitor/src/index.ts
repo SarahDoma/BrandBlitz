@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { Redis } from "ioredis";
-import { fetchDepositEvents, setLogger, type DepositEvent } from "@brandblitz/stellar";
+import { fetchDepositEvents, setLogger, type DepositEvent, type NetworkName } from "@brandblitz/stellar";
 import { config } from "./config";
 import { logger } from "./logger";
 import { IndexerMetrics, createMetricsServer } from "./metrics";
@@ -98,7 +98,7 @@ async function poll(): Promise<void> {
     const { events, latestLedger } = await fetchDepositEvents(
       config.HOT_WALLET_PUBLIC_KEY,
       fromLedger,
-      config.STELLAR_NETWORK as any
+      config.STELLAR_NETWORK satisfies NetworkName
     );
 
     if (fromLedger === 0) {

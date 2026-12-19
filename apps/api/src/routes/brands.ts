@@ -943,10 +943,10 @@ router.post("/", authenticate, async (req, res) => {
         optimizedKeys.map((key) => deleteObject(BUCKETS.BRAND_ASSETS, key))
       );
     }
-    if (error instanceof StorageError || (error as any).name === "StorageError") {
-      console.error(
-        `[api] Image optimization failed for body key. Reason: ${(error as Error).message}`
-      );
+    if (error instanceof StorageError) {
+      logger.error("Image optimization failed for body key", {
+        message: (error as Error).message,
+      });
       throw createError(
         "Image upload could not be processed. Please try again with a valid image.",
         400
