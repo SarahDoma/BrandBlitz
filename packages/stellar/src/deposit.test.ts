@@ -110,6 +110,45 @@ describe("fetchDepositEvents", () => {
     expect(mockAsset.contractId).toHaveBeenCalledWith("Test SDF Network ; September 2015");
   });
 
+  it("handles a transaction with a missing memo as null without throwing", async () => {
+    const mockRpc = {
+      getEvents: vi.fn().mockResolvedValue({
+        events: [
+          {
+            txHash: "tx-without-memo",
+            ledger: 42,
+            ledgerClosedAt: "2026-01-01T00:00:00Z",
+            value: "10000000",
+          },
+        ],
+        latestLedger: 100,
+      }),
+      getTransaction: vi.fn().mockResolvedValue({ status: "SUCCESS" }),
+    };
+    const mockAsset = {
+      contractId: vi.fn().mockReturnValue("mock-contract-id"),
+    };
+
+    vi.mocked(client.getRpcServer).mockReturnValue(mockRpc as any);
+    vi.mocked(client.getUsdcAsset).mockReturnValue(mockAsset as any);
+    vi.mocked(client.getNetworkConfig).mockReturnValue({
+      networkPassphrase: "Test SDF Network ; September 2015",
+    } as any);
+
+    const result = await fetchDepositEvents("hot-wallet", 1, "testnet");
+
+    expect(result.events).toEqual([]);
+    expect(mocks.warn).toHaveBeenCalledWith(
+      "Rejecting deposit with invalid memo",
+      expect.objectContaining({
+        reason: "missing",
+        memo: null,
+        txHash: "tx-without-memo",
+        senderAccount: null,
+      })
+    );
+  });
+
   it("uses the correct passphrase from networkConfig for public", async () => {
     const mockRpc = {
       getEvents: vi.fn().mockResolvedValue({ events: [], latestLedger: 100 }),

@@ -13,6 +13,18 @@ import { warn } from "./logger";
 
 const DEPOSIT_EVENT_CONCURRENCY = 10;
 
+/** Subset of the transaction metadata returned by Soroban RPC that we read. */
+interface TransactionMetaPayload {
+  status: SorobanRpc.Api.GetTransactionStatus;
+  memo?: { text?: string | null } | null;
+}
+
+/** Subset of the Soroban event payload that we read. */
+interface DepositEventPayload {
+  txHash: string;
+  from?: string | null;
+}
+
 export interface DepositEvent {
   txHash: string;
   amount: string;
@@ -104,14 +116,16 @@ export async function fetchDepositEvents(
         continue;
       }
 
-      const memo = (txMeta as any).memo?.text ?? null;
+      const meta = txMeta as TransactionMetaPayload;
+      const memo = meta.memo?.text ?? null;
       const memoValidation = validateDepositMemo(memo);
       if (!memoValidation.valid) {
+        const senderAccount = (event as DepositEventPayload).from ?? null;
         warn("Rejecting deposit with invalid memo", {
           reason: memoValidation.reason,
           memo: memo?.slice(0, 28) ?? null,
           txHash: event.txHash,
-          senderAccount: (event as any).from ?? null,
+          senderAccount,
         });
         continue;
       }
@@ -132,7 +146,7 @@ export async function fetchDepositEvents(
   }
 
   return {
-    events: processed.filter((event): event is DepositEvent => event !== undefined),
+    events,
     latestLedger: response.latestLedger,
   };
 }
