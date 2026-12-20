@@ -1,5 +1,4 @@
-import createHmac from "node:crypto";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { query } from "../db/index";
 import { logger } from "../lib/logger";
 
@@ -77,7 +76,7 @@ export async function sendWebhookRequestWithRetry(
   payloadStr: string,
   maxAttempts = 3
 ): Promise<void> {
-  const signature = createHmac.createHmac("sha256", secret).update(payloadStr).digest("hex");
+  const signature = createHmac("sha256", secret).update(payloadStr).digest("hex");
   let attempt = 0;
   let success = false;
   let responseStatus: number | null = null;
