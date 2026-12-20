@@ -3,6 +3,8 @@ import crypto from "node:crypto";
 import { query } from "../db";
 import { config } from "../lib/config";
 import { redis } from "../lib/redis";
+import { findUserById } from "../db/queries/users";
+import { scopesAllowPath, requiredScopeFor } from "./api-key-scopes";
 
 export interface ApiKeyRow {
   id: string;
@@ -25,11 +27,20 @@ export function extractApiKey(req: Request): string | null {
   return null;
 }
 
+export interface AuthenticateApiKeyOptions {
+  /**
+   * Optional-auth routes: a key whose scopes do not cover the route is treated
+   * as anonymous (returns false) instead of being rejected with 403.
+   */
+  optional?: boolean;
+}
+
 export async function authenticateApiKey(
   apiKey: string,
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
+  options: AuthenticateApiKeyOptions = {}
 ): Promise<boolean> {
   // Enforce read-only access (GET, HEAD, OPTIONS only)
   if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") {
@@ -66,6 +77,38 @@ export async function authenticateApiKey(
     }
     keyRow = result.rows[0];
     await redis.set(cacheKey, JSON.stringify(keyRow), "EX", 300).catch(() => null);
+  }
+
+  // The owner must still be an active account. This runs on every request, so a
+  // cached key row can never outlive a suspension or deletion (#1481).
+  const owner = await findUserById(keyRow.user_id);
+  if (!owner) {
+    if (options.optional) return false;
+    res.status(401).json({
+      error: "API key owner no longer exists",
+      code: "INVALID_API_KEY",
+    });
+    return true;
+  }
+  if (owner.status === "suspended" || owner.suspended_at) {
+    if (options.optional) return false;
+    res.status(403).json({
+      error: "Your account has been suspended. Please contact support for assistance.",
+      code: "ACCOUNT_SUSPENDED",
+    });
+    return true;
+  }
+
+  // Scopes: a key only reaches the routes its scopes cover (#1480).
+  const path = `${req.baseUrl ?? ""}${req.path}`;
+  if (!scopesAllowPath(keyRow.scopes, path)) {
+    if (options.optional) return false;
+    res.status(403).json({
+      error: "API key scope does not allow this endpoint",
+      code: "INSUFFICIENT_SCOPE",
+      requiredScope: requiredScopeFor(path),
+    });
+    return true;
   }
 
   // Update last_used_at asynchronously
