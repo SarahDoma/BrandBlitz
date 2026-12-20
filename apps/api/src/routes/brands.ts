@@ -78,6 +78,11 @@ import {
   listLicenseMarketplace,
   setChallengeLicenseOffer,
 } from "../db/queries/challenge-licenses";
+import {
+  DEFAULT_DIGEST_PREFERENCES,
+  getBrandDigestPreferences,
+  upsertBrandDigestPreferences,
+} from "../db/queries/digest-preferences";
 
 const router = Router();
 const PublicBrandsQuerySchema = z.object({
@@ -143,6 +148,13 @@ const ChallengeSchema = z.object({
   refundPolicy: z.enum(["full", "partial_percentage", "none_after_start"]).default("full"),
   refundPercentage: z.number().min(0).max(100).default(100),
 });
+
+const DigestPreferencesSchema = z
+  .object({
+    enabled: z.boolean(),
+    frequency: z.enum(["daily", "weekly", "monthly"]),
+  })
+  .strict();
 
 const LicenseChallengeSchema = z.object({ challengeId: z.string().uuid() }).strict();
 const LicenseOfferSchema = z
@@ -452,6 +464,30 @@ router.get("/:id/distractors", authenticate, async (req, res) => {
     .map(({ id, name, logo_url }) => ({ id, name, logo_url }));
 
   res.json({ distractors });
+});
+
+/** GET /brands/:id/digest-preferences — brand email digest preferences (#1479). */
+router.get("/:id/digest-preferences", authenticate, async (req, res) => {
+  const brandId = z.string().uuid().parse(req.params.id);
+  const { brand } = await assertBrandRole(brandId, req.user!.sub, req.user?.email, "viewer");
+  const stored = await getBrandDigestPreferences(brand.id);
+  res.json({
+    preferences: {
+      enabled: stored?.enabled ?? DEFAULT_DIGEST_PREFERENCES.enabled,
+      frequency: stored?.frequency ?? DEFAULT_DIGEST_PREFERENCES.frequency,
+    },
+  });
+});
+
+/** PUT /brands/:id/digest-preferences — save brand email digest preferences (#1479). */
+router.put("/:id/digest-preferences", authenticate, async (req, res) => {
+  const brandId = z.string().uuid().parse(req.params.id);
+  const { brand } = await assertBrandRole(brandId, req.user!.sub, req.user?.email, "editor");
+  const body = DigestPreferencesSchema.parse(req.body);
+  const saved = await upsertBrandDigestPreferences(brand.id, body);
+  res.json({
+    preferences: { enabled: saved.enabled, frequency: saved.frequency },
+  });
 });
 
 /**

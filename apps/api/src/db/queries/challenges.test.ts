@@ -332,6 +332,26 @@ describeIntegration("challenges db queries", () => {
     expect(found!.id).toBe(created.id);
   });
 
+  it("getChallengeByMemo finds a challenge created with a deposit memo", async () => {
+    const userId = await createUser("memo-created");
+    const brandId = await createBrand(userId);
+    const memo = `created-memo-${randomUUID()}`;
+
+    const created = await challenges.createChallenge({
+      brandId,
+      challengeId: `cid-${randomUUID()}`,
+      depositMemo: memo,
+      poolAmountUsdc: "125.0000000",
+    });
+
+    expect(created.deposit_memo).toBe(memo);
+
+    const found = await challenges.getChallengeByMemo(memo);
+    expect(found).not.toBeNull();
+    expect(found!.id).toBe(created.id);
+    expect(found!.deposit_memo).toBe(memo);
+  });
+
   it("getChallengeByMemo returns null for unknown memo", async () => {
     const result = await challenges.getChallengeByMemo(`nonexistent-${randomUUID()}`);
     expect(result).toBeNull();

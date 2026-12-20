@@ -13,6 +13,28 @@ export interface ApiKeyRow {
   key_prefix: string;
   scopes: string[];
   revoked_at: string | null;
+  last_used_at?: string | null;
+}
+
+/** Minimum interval between `last_used_at` writes for the same API key. */
+export const API_KEY_LAST_USED_THRESHOLD_MS = 5 * 60 * 1000;
+
+// In-process debounce so repeated requests within the threshold skip the write.
+const lastUsedUpdateAttempt = new Map<string, number>();
+
+function maybeUpdateLastUsedAt(keyRow: ApiKeyRow): void {
+  const now = Date.now();
+  const dbLastUsed = keyRow.last_used_at ? Date.parse(keyRow.last_used_at) : Number.NaN;
+  const lastAttempt = lastUsedUpdateAttempt.get(keyRow.id) ?? 0;
+  const baseline = Math.max(Number.isNaN(dbLastUsed) ? 0 : dbLastUsed, lastAttempt);
+
+  if (now - baseline < API_KEY_LAST_USED_THRESHOLD_MS) return;
+
+  lastUsedUpdateAttempt.set(keyRow.id, now);
+  query("UPDATE api_keys SET last_used_at = NOW() WHERE id = $1", [keyRow.id]).catch(() => {
+    // Auth must still succeed if the write fails; allow a later attempt.
+    lastUsedUpdateAttempt.delete(keyRow.id);
+  });
 }
 
 export function extractApiKey(req: Request): string | null {
@@ -66,7 +88,7 @@ export async function authenticateApiKey(
 
   if (!keyRow) {
     const result = await query<ApiKeyRow>(
-      `SELECT id, user_id, name, key_prefix, scopes, revoked_at
+      `SELECT id, user_id, name, key_prefix, scopes, revoked_at, last_used_at
        FROM api_keys
        WHERE key_hash = $1 AND revoked_at IS NULL`,
       [hash]
@@ -111,8 +133,8 @@ export async function authenticateApiKey(
     return true;
   }
 
-  // Update last_used_at asynchronously
-  query("UPDATE api_keys SET last_used_at = NOW() WHERE id = $1", [keyRow.id]).catch(() => null);
+  // Update last_used_at asynchronously, throttled to once per window (#1482).
+  maybeUpdateLastUsedAt(keyRow);
 
   // Set req.user
   req.user = {
