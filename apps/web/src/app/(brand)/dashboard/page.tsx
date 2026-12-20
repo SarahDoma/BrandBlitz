@@ -20,6 +20,7 @@ import { TeamPanel } from "./team-panel";
 import { RetentionPanel } from "./retention-panel";
 import { InviteCodesPanel } from "./invite-codes-panel";
 import { DuplicateChallengeAction } from "./duplicate-challenge-action";
+import { DigestSettings } from "./DigestSettings";
 import { OgPreviewCard } from "@/components/brand/og-preview-card";
 
 interface ChallengeStats {
@@ -606,6 +607,10 @@ export default function DashboardPage() {
 
               <CardContent>
                 <BenchmarkPanel brandId={brand.id} apiToken={apiToken} />
+              </CardContent>
+
+              <CardContent>
+                <DigestSettings brandId={brand.id} apiToken={apiToken} />
               </CardContent>
 
               <CardContent>

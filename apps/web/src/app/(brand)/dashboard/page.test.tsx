@@ -56,6 +56,7 @@ vi.mock("@/lib/api", async () => {
     ...actual,
     createApiClient: () => ({
       get: apiGetMock,
+      put: vi.fn().mockResolvedValue({ data: {} }),
       delete: vi.fn(),
     }),
   };
