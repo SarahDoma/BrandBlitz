@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { query } from "../db";
 import { config } from "../lib/config";
 import { redis } from "../lib/redis";
+import { scopesAllowPath, requiredScopeFor } from "./api-key-scopes";
 
 export interface ApiKeyRow {
   id: string;
@@ -25,11 +26,20 @@ export function extractApiKey(req: Request): string | null {
   return null;
 }
 
+export interface AuthenticateApiKeyOptions {
+  /**
+   * Optional-auth routes: a key whose scopes do not cover the route is treated
+   * as anonymous (returns false) instead of being rejected with 403.
+   */
+  optional?: boolean;
+}
+
 export async function authenticateApiKey(
   apiKey: string,
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
+  options: AuthenticateApiKeyOptions = {}
 ): Promise<boolean> {
   // Enforce read-only access (GET, HEAD, OPTIONS only)
   if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") {
@@ -66,6 +76,18 @@ export async function authenticateApiKey(
     }
     keyRow = result.rows[0];
     await redis.set(cacheKey, JSON.stringify(keyRow), "EX", 300).catch(() => null);
+  }
+
+  // Scopes: a key only reaches the routes its scopes cover (#1480).
+  const path = `${req.baseUrl ?? ""}${req.path}`;
+  if (!scopesAllowPath(keyRow.scopes, path)) {
+    if (options.optional) return false;
+    res.status(403).json({
+      error: "API key scope does not allow this endpoint",
+      code: "INSUFFICIENT_SCOPE",
+      requiredScope: requiredScopeFor(path),
+    });
+    return true;
   }
 
   // Update last_used_at asynchronously

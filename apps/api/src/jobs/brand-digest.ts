@@ -1,7 +1,9 @@
 // Issue #1017: Scheduled email digest of challenge performance for brands
 import { query } from "../db/index";
+import { logger } from "../lib/logger";
+import { getMailTransport } from "../services/mail";
 
-interface BrandDigestData {
+export interface BrandDigestData {
   brandId: string;
   brandName: string;
   email: string;
@@ -68,11 +70,11 @@ async function getBrandDigestData(brandId: string, days: number): Promise<BrandD
     [brandId, since]
   );
 
-  if (result.length === 0 || !result[0].email) {
+  if (result.rows.length === 0 || !result.rows[0].email) {
     return null;
   }
 
-  const row = result[0];
+  const row = result.rows[0];
   const completionRate = row.total_plays > 0 ? (row.completed_plays / row.total_plays) * 100 : 0;
 
   return {
@@ -90,34 +92,38 @@ async function getBrandDigestData(brandId: string, days: number): Promise<BrandD
   };
 }
 
+/** Plain-text body of a digest. */
+export function renderDigestText(data: BrandDigestData, frequency: string): string {
+  const lines = [
+    `Hi ${data.brandName},`,
+    "",
+    `Here is your ${frequency} BrandBlitz performance digest.`,
+    "",
+    `Active challenges: ${data.activeChallenges}`,
+    `Total plays: ${data.totalPlays}`,
+    `Completion rate: ${data.completionRate}%`,
+    `Total spend (USDC): ${data.totalSpendUsdc}`,
+  ];
+  if (data.topPerformingChallenge) {
+    lines.push(
+      `Top challenge: ${data.topPerformingChallenge.name} (${data.topPerformingChallenge.plays} plays)`
+    );
+  }
+  return lines.join("\n");
+}
+
 /**
- * Send email digest to a brand. Placeholder for actual email integration.
- * TODO: Integrate with transactional email service (SendGrid, Postmark, etc.)
+ * Send the digest through the configured mail transport. Resolves only when the
+ * provider accepted the message; any failure rejects so the caller does not
+ * record the digest as sent.
  */
 async function sendDigestEmail(data: BrandDigestData, frequency: string): Promise<void> {
-  console.log(`[brand-digest] Sending ${frequency} digest to ${data.email}:`, {
-    brandId: data.brandId,
-    activeChallenges: data.activeChallenges,
-    totalPlays: data.totalPlays,
-    completionRate: data.completionRate,
-    totalSpendUsdc: data.totalSpendUsdc,
+  await getMailTransport().send({
+    to: data.email,
+    subject: `Your ${frequency} BrandBlitz Performance Digest`,
+    text: renderDigestText(data, frequency),
   });
-
-  // TODO: Replace with actual email service integration
-  // Example:
-  // await emailService.send({
-  //   to: data.email,
-  //   subject: `Your ${frequency} BrandBlitz Performance Digest`,
-  //   template: 'brand-digest',
-  //   data: {
-  //     brandName: data.brandName,
-  //     activeChallenges: data.activeChallenges,
-  //     totalPlays: data.totalPlays,
-  //     completionRate: data.completionRate,
-  //     totalSpendUsdc: data.totalSpendUsdc,
-  //     topPerformingChallenge: data.topPerformingChallenge,
-  //   }
-  // });
+  logger.info("Brand digest sent", { brandId: data.brandId, frequency });
 }
 
 /**
@@ -133,7 +139,7 @@ export async function processBrandDigests(frequency: "daily" | "weekly" | "month
   const cooldownHours = frequency === "daily" ? 23 : frequency === "weekly" ? 167 : 719; // prevent re-send within period
 
   // Find brands that are enabled, match frequency, and haven't been sent within cooldown
-  const brands = await query<{ brand_id: string; frequency: string }>(
+  const brandRows = await query<{ brand_id: string; frequency: string }>(
     `SELECT brand_id, frequency
      FROM brand_digest_preferences
      WHERE enabled = TRUE
@@ -143,6 +149,7 @@ export async function processBrandDigests(frequency: "daily" | "weekly" | "month
      LIMIT 100`,
     [frequency, cooldownHours]
   );
+  const brands = brandRows.rows;
 
   let sent = 0;
   let errors = 0;
@@ -151,13 +158,14 @@ export async function processBrandDigests(frequency: "daily" | "weekly" | "month
     try {
       const digestData = await getBrandDigestData(brand_id, days);
       if (!digestData) {
-        console.warn(`[brand-digest] No data or email for brand ${brand_id}, skipping`);
+        logger.warn("Brand digest skipped: no data or email", { brandId: brand_id });
         continue;
       }
 
       await sendDigestEmail(digestData, freq);
 
-      // Mark as sent to prevent double-send on retry (idempotent)
+      // Only after the provider accepted the message: mark as sent so a retry
+      // inside the cooldown does not send it again (idempotent).
       await query(
         `UPDATE brand_digest_preferences
          SET last_sent_at = NOW(), updated_at = NOW()
@@ -167,7 +175,10 @@ export async function processBrandDigests(frequency: "daily" | "weekly" | "month
 
       sent++;
     } catch (error) {
-      console.error(`[brand-digest] Failed to send digest for brand ${brand_id}:`, error);
+      logger.error("Brand digest failed; last_sent_at left unchanged so it can be retried", {
+        brandId: brand_id,
+        error: error instanceof Error ? error.message : String(error),
+      });
       errors++;
     }
   }

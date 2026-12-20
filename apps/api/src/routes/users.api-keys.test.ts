@@ -198,10 +198,45 @@ describe("Personal API Keys (#1027)", () => {
 
     const app = createApp();
 
-    const res = await request(app).get("/users/me").set("X-API-Key", rawApiKey).expect(200);
+    // A read:stats key reaches a stats route...
+    await request(app)
+      .get("/users/me/referrals/stats")
+      .set("X-API-Key", rawApiKey)
+      .expect((res) => {
+        expect(res.status).not.toBe(401);
+        expect(res.status).not.toBe(403);
+      });
 
-    expect(res.body.user.id).toBe(userId);
-    expect(res.body.user.email).toBe("player@example.com");
+    // ...but not an unrelated authenticated GET route (#1480).
+    const res = await request(app).get("/users/me").set("X-API-Key", rawApiKey).expect(403);
+    expect(res.body.code).toBe("INSUFFICIENT_SCOPE");
+    expect(res.body.requiredScope).toBeNull();
+  });
+
+  it("rejects a key whose scopes do not cover the stats route", async () => {
+    const rawApiKey = "bb_live_0123456789abcdef0123456789abcdef0123456789abcdef"; // gitleaks:allow
+    mocks.query.mockImplementation((sql: string) =>
+      Promise.resolve({
+        rows: sql.includes("FROM api_keys")
+          ? [
+              {
+                id: "44444444-4444-4444-8444-444444444444",
+                user_id: userId,
+                name: "No scope",
+                key_prefix: "bb_live_012345", // gitleaks:allow
+                scopes: [],
+                revoked_at: null,
+              },
+            ]
+          : [],
+      })
+    );
+    const res = await request(createApp())
+      .get("/users/me/referrals/stats")
+      .set("X-API-Key", rawApiKey)
+      .expect(403);
+    expect(res.body.code).toBe("INSUFFICIENT_SCOPE");
+    expect(res.body.requiredScope).toBe("read:stats");
   });
 
   it("blocks mutating requests when authenticated via API key (403 read-only)", async () => {

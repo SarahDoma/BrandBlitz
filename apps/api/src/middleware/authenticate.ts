@@ -109,7 +109,7 @@ export async function optionalAuth(
   const apiKey = extractApiKey(req);
   if (apiKey) {
     try {
-      const handled = await authenticateApiKey(apiKey, req, _res, next);
+      const handled = await authenticateApiKey(apiKey, req, _res, next, { optional: true });
       if (handled) return;
     } catch {
       // ignore in optional auth
