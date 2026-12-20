@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { query } from "../db";
 import { config } from "../lib/config";
 import { redis } from "../lib/redis";
+import { findUserById } from "../db/queries/users";
 import { scopesAllowPath, requiredScopeFor } from "./api-key-scopes";
 
 export interface ApiKeyRow {
@@ -76,6 +77,26 @@ export async function authenticateApiKey(
     }
     keyRow = result.rows[0];
     await redis.set(cacheKey, JSON.stringify(keyRow), "EX", 300).catch(() => null);
+  }
+
+  // The owner must still be an active account. This runs on every request, so a
+  // cached key row can never outlive a suspension or deletion (#1481).
+  const owner = await findUserById(keyRow.user_id);
+  if (!owner) {
+    if (options.optional) return false;
+    res.status(401).json({
+      error: "API key owner no longer exists",
+      code: "INVALID_API_KEY",
+    });
+    return true;
+  }
+  if (owner.status === "suspended" || owner.suspended_at) {
+    if (options.optional) return false;
+    res.status(403).json({
+      error: "Your account has been suspended. Please contact support for assistance.",
+      code: "ACCOUNT_SUSPENDED",
+    });
+    return true;
   }
 
   // Scopes: a key only reaches the routes its scopes cover (#1480).

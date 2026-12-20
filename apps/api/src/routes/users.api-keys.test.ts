@@ -239,6 +239,76 @@ describe("Personal API Keys (#1027)", () => {
     expect(res.body.requiredScope).toBe("read:stats");
   });
 
+  describe("owner status (#1481)", () => {
+    const rawApiKey = "bb_live_0123456789abcdef0123456789abcdef0123456789abcdef"; // gitleaks:allow
+    const keyRow = {
+      id: "33333333-3333-4333-8333-333333333333",
+      user_id: userId,
+      name: "External Integration",
+      key_prefix: "bb_live_012345", // gitleaks:allow
+      scopes: ["read:stats"],
+      revoked_at: null,
+    };
+
+    function useKeyFromDb() {
+      mocks.query.mockImplementation((sql: string) =>
+        Promise.resolve({ rows: sql.includes("FROM api_keys") ? [keyRow] : [] })
+      );
+    }
+
+    function getStats() {
+      return request(createApp()).get("/users/me/referrals/stats").set("X-API-Key", rawApiKey);
+    }
+
+    it("accepts a key whose owner is active", async () => {
+      useKeyFromDb();
+      mocks.findUserById.mockResolvedValue({ id: userId, role: "user", status: "active", suspended_at: null });
+      await getStats().expect((res) => {
+        expect(res.status).not.toBe(401);
+        expect(res.status).not.toBe(403);
+      });
+    });
+
+    it("rejects a key whose owner is suspended", async () => {
+      useKeyFromDb();
+      mocks.findUserById.mockResolvedValue({ id: userId, role: "user", status: "suspended", suspended_at: null });
+      const res = await getStats().expect(403);
+      expect(res.body.code).toBe("ACCOUNT_SUSPENDED");
+    });
+
+    it("rejects a key whose owner has a suspension timestamp", async () => {
+      useKeyFromDb();
+      mocks.findUserById.mockResolvedValue({
+        id: userId,
+        role: "user",
+        status: "active",
+        suspended_at: new Date().toISOString(),
+      });
+      await getStats().expect(403);
+    });
+
+    it("rejects a key whose owner is soft-deleted or missing", async () => {
+      useKeyFromDb();
+      // findUserById excludes soft-deleted users, so both cases return null.
+      mocks.findUserById.mockResolvedValue(null);
+      const res = await getStats().expect(401);
+      expect(res.body.code).toBe("INVALID_API_KEY");
+    });
+
+    it("revalidates the owner when the key row is served from the cache", async () => {
+      mocks.redisGet.mockResolvedValue(JSON.stringify(keyRow));
+      mocks.findUserById.mockResolvedValue({ id: userId, role: "user", status: "suspended", suspended_at: null });
+      const res = await getStats().expect(403);
+      expect(res.body.code).toBe("ACCOUNT_SUSPENDED");
+      // The key row came from Redis, so the database was not asked for it.
+      expect(mocks.query).not.toHaveBeenCalledWith(
+        expect.stringContaining("FROM api_keys"),
+        expect.anything()
+      );
+      expect(mocks.findUserById).toHaveBeenCalledWith(userId);
+    });
+  });
+
   it("blocks mutating requests when authenticated via API key (403 read-only)", async () => {
     const rawApiKey = "bb_live_0123456789abcdef0123456789abcdef0123456789abcdef"; // gitleaks:allow
 
