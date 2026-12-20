@@ -108,10 +108,16 @@ export async function createChallenge(data: {
   return result.rows[0];
 }
 
-export async function getChallengeByMemo(challengeId: string): Promise<Challenge | null> {
+/**
+ * Look up a challenge by its Stellar deposit memo.
+ *
+ * `challenges.deposit_memo` is the canonical keying column (TEXT UNIQUE),
+ * not `challenges.challenge_id` (#1829).
+ */
+export async function getChallengeByMemo(memo: string): Promise<Challenge | null> {
   const result = await query<Challenge>(
     "SELECT *, (pool_amount_stroops::numeric / 10000000)::numeric(20,7)::text AS pool_amount_usdc FROM challenges WHERE deposit_memo = $1 AND deleted_at IS NULL",
-    [challengeId]
+    [memo]
   );
   return result.rows[0] ?? null;
 }

@@ -47,7 +47,7 @@ This preserves the intended semantics while keeping NULL-only rows out of the un
 
 ### deposit_memo lookup
 
-`deposit_memo` carries the Stellar payment memo that identifies which challenge a deposit belongs to. It has a `UNIQUE` constraint (backed by a btree index) and an additional explicit index `idx_challenges_deposit_memo` (see `docs/database/indexes.md`).
+`deposit_memo` (`TEXT`, `UNIQUE`) is the canonical column for the Stellar payment memo that identifies which challenge a deposit belongs to. Do not key deposit reconciliation on `challenge_id`, which is the separate challenge identifier. `deposit_memo` has a `UNIQUE` constraint (backed by a btree index) and an additional explicit index `idx_challenges_deposit_memo` (see `docs/database/indexes.md`). The schema is declared in `apps/api/migrations/00000-initial.sql` and the explicit index is also added in `migrations/003_explicit_deposit_memo_index.sql`.
 
 `getChallengeByMemo()` in `apps/api/src/db/queries/challenges.ts` is the hot path for webhook-time deposit matching.
 
